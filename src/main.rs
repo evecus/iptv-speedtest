@@ -7,7 +7,7 @@ mod subscribe;
 mod task;
 mod types;
 
-use crate::config::{data_path, init_data_dir, CACHE_M3U8, CACHE_TXT, DEFAULT_SUB_URL, VERSION};
+use crate::config::{data_path, init_data_dir, CACHE_M3U8, CACHE_TXT, VERSION};
 use crate::output::read_cache;
 use axum::{routing::get, Router};
 use chrono_tz::Tz;
@@ -113,12 +113,9 @@ impl Cli {
             &self.url19,
             &self.url20,
         ];
-        let mut urls: Vec<String> = opts
-            .iter()
+        opts.iter()
             .filter_map(|o| o.as_deref().map(str::to_string))
-            .collect();
-        urls.push(DEFAULT_SUB_URL.to_string());
-        urls
+            .collect()
     }
 }
 
