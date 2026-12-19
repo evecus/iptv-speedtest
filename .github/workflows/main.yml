@@ -103,7 +103,7 @@ jobs:
         with:
           context: .
           file: Dockerfile.prebuilt
-          platforms: linux/amd64,linux/arm64,linux/arm/v7
+          platforms: linux/amd64,linux/arm64
           push: true
           tags: |
             ${{ secrets.DOCKERHUB_USERNAME }}/iptv:${{ github.event.inputs.tag }}
@@ -155,7 +155,6 @@ jobs:
             |---|---|
             | `iptv-linux-amd64` | Linux x86_64 |
             | `iptv-linux-arm64` | Linux ARM64（树莓派4 / NAS 等）|
-            | `iptv-linux-armv7` | Linux ARMv7（树莓派3 等）|
 
             ## 环境变量
 
