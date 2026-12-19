@@ -8,10 +8,10 @@ use axum::{
 use serde_json::json;
 use std::sync::Arc;
 
-pub async fn handle_m3u8(State(state): State<Arc<AppState>>) -> Response {
+pub async fn handle_m3u(State(state): State<Arc<AppState>>) -> Response {
     let body = {
         let guard = state.data.read().await;
-        guard.m3u8.clone()
+        guard.m3u.clone()
     };
     if body.is_empty() {
         return (
@@ -23,7 +23,7 @@ pub async fn handle_m3u8(State(state): State<Arc<AppState>>) -> Response {
     let mut resp = body.into_response();
     resp.headers_mut().insert(
         axum::http::header::CONTENT_TYPE,
-        HeaderValue::from_static("application/vnd.apple.mpegurl"),
+        HeaderValue::from_static("audio/x-mpegurl"),
     );
     resp
 }

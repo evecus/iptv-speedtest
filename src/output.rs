@@ -1,5 +1,5 @@
 use crate::channel::{base_group, channel_sort_key};
-use crate::config::{data_path, CACHE_M3U8, CACHE_TXT, EPG_URL};
+use crate::config::{data_path, CACHE_M3U, CACHE_TXT, EPG_URL};
 use crate::types::Entry;
 use std::collections::HashMap;
 use std::fs;
@@ -7,7 +7,7 @@ use std::fs;
 /// 四个固定分组（固定顺序）
 static GROUPS: &[&str] = &["央视频道", "卫视频道", "其他频道"];
 
-/// 聚合所有条目、去重、排序，写入文件，返回 (m3u8, txt)
+/// 聚合所有条目、去重、排序，写入文件，返回 (m3u, txt)
 pub fn build_and_write(
     all_entries: Vec<Entry>,
     update_time: chrono::DateTime<chrono::Local>,
@@ -45,8 +45,8 @@ pub fn build_and_write(
     let dummy_name = format!("更新时间: {}", ts);
     const DUMMY_URL: &str = "http://127.0.0.1/";
 
-    // ── M3U8 ─────────────────────────────────────────────────────
-    let mut m3u8_lines: Vec<String> = vec![
+    // ── M3U ─────────────────────────────────────────────────────
+    let mut m3u_lines: Vec<String> = vec![
         format!("#EXTM3U x-tvg-url=\"{}\"", EPG_URL),
         format!("#EXT-X-UPDATED: {}", ts),
     ];
@@ -58,17 +58,17 @@ pub fn build_and_write(
             }
             if let Some(entries) = by_name.get(name) {
                 for e in entries {
-                    m3u8_lines.push(e.content.clone());
+                    m3u_lines.push(e.content.clone());
                 }
             }
         }
     }
-    m3u8_lines.push(format!(
+    m3u_lines.push(format!(
         "#EXTINF:-1 group-title=\"更新时间\",{}\n{}",
         dummy_name, DUMMY_URL
     ));
-    let m3u8 = m3u8_lines.join("\n");
-    let _ = fs::write(data_path(CACHE_M3U8), &m3u8);
+    let m3u = m3u_lines.join("\n");
+    let _ = fs::write(data_path(CACHE_M3U), &m3u);
 
     // ── TXT ──────────────────────────────────────────────────────
     let mut group_lines: HashMap<&str, Vec<String>> = HashMap::new();
@@ -100,17 +100,17 @@ pub fn build_and_write(
     let _ = fs::write(data_path(CACHE_TXT), &txt);
 
     println!(
-        "[output] m3u8 {} bytes  txt {} bytes  channels {}",
-        m3u8.len(),
+        "[output] m3u {} bytes  txt {} bytes  channels {}",
+        m3u.len(),
         txt.len(),
         all_names.len()
     );
-    (m3u8, txt)
+    (m3u, txt)
 }
 
 /// 读取缓存文件
 pub fn read_cache() -> (String, String) {
-    let m3u8 = fs::read_to_string(data_path(CACHE_M3U8)).unwrap_or_default();
+    let m3u = fs::read_to_string(data_path(CACHE_M3U)).unwrap_or_default();
     let txt = fs::read_to_string(data_path(CACHE_TXT)).unwrap_or_default();
-    (m3u8, txt)
+    (m3u, txt)
 }

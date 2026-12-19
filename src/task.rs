@@ -1,5 +1,5 @@
 use crate::channel::{
-    build_m3u8_entry, clean_channel_name, get_standard_channel_map, map_to_standard_name,
+    build_m3u_entry, clean_channel_name, get_standard_channel_map, map_to_standard_name,
 };
 use crate::config::{API_URL, HSMD_ADDRESS_LIST_FILE, SPEED_LOW};
 use crate::output::build_and_write;
@@ -99,7 +99,7 @@ pub async fn run_task(
             };
             let name = map_to_standard_name(&clean_channel_name(&ch.name), &std_map).to_string();
             all_entries.push(Entry {
-                content: build_m3u8_entry(&name, &ch.url, spd),
+                content: build_m3u_entry(&name, &ch.url, spd),
                 name,
                 url: ch.url.clone(),
                 index: source_idx,
@@ -119,11 +119,11 @@ pub async fn run_task(
 
     // ── Step 5: 构建并写入输出 ────────────────────────────────────
     let update_time = chrono::Local::now();
-    let (m3u8, txt) = build_and_write(all_entries, update_time);
+    let (m3u, txt) = build_and_write(all_entries, update_time);
 
     {
         let mut guard = state.data.write().await;
-        guard.m3u8 = m3u8;
+        guard.m3u = m3u;
         guard.txt = txt;
         guard.last_run = update_time.format("%Y-%m-%d %H:%M:%S").to_string();
     }
@@ -209,7 +209,7 @@ fn build_entries(
         .map(|ch| {
             let name = map_to_standard_name(&clean_channel_name(&ch.name), std_map).to_string();
             Entry {
-                content: build_m3u8_entry(&name, &ch.url, speed),
+                content: build_m3u_entry(&name, &ch.url, speed),
                 name,
                 url: ch.url.clone(),
                 index: idx,
@@ -254,7 +254,7 @@ fn process_hsmdtv_channels(
         };
         let new_url = format!("http://{}{}", host, p.path());
         entries.push(Entry {
-            content: build_m3u8_entry(&name, &new_url, speed),
+            content: build_m3u_entry(&name, &new_url, speed),
             name,
             url: new_url,
             index: source_index,

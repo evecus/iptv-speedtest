@@ -38,7 +38,7 @@ pub fn build_logo_url(name: &str) -> String {
     format!("{}{}.png", LOGO_BASE_URL, encoded)
 }
 
-pub fn build_m3u8_entry(name: &str, stream_url: &str, speed: f64) -> String {
+pub fn build_m3u_entry(name: &str, stream_url: &str, speed: f64) -> String {
     let grp = full_group(name, speed);
     format!(
         "#EXTINF:-1 tvg-name=\"{}\" tvg-logo=\"{}\" group-title=\"{}\",{}\n{}",

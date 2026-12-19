@@ -5,7 +5,7 @@ use std::time::Duration;
 pub const VERSION: &str = "3.0.0";
 
 // 文件名（不含目录，目录由 data_dir() 决定）
-pub const CACHE_M3U8: &str = "iptv_sources.m3u8";
+pub const CACHE_M3U: &str = "iptv_sources.m3u";
 pub const CACHE_TXT: &str = "iptv_sources.txt";
 pub const CHANNEL_LIST_FILE: &str = "channel_list.txt";
 pub const HSMD_ADDRESS_LIST_FILE: &str = "hsmd_address_list.txt";

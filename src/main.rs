@@ -7,7 +7,7 @@ mod subscribe;
 mod task;
 mod types;
 
-use crate::config::{data_path, init_data_dir, CACHE_M3U8, CACHE_TXT, VERSION};
+use crate::config::{data_path, init_data_dir, CACHE_M3U, CACHE_TXT, VERSION};
 use crate::output::read_cache;
 use axum::{routing::get, Router};
 use chrono_tz::Tz;
@@ -123,7 +123,7 @@ impl Cli {
 
 #[derive(Default)]
 pub struct SharedData {
-    pub m3u8: String,
+    pub m3u: String,
     pub txt: String,
     pub last_run: String,
 }
@@ -173,16 +173,16 @@ async fn main() {
     }
 
     // 检查是否存在上次测速结果
-    let cache_m3u8 = data_path(CACHE_M3U8);
+    let cache_m3u = data_path(CACHE_M3U);
     let cache_txt = data_path(CACHE_TXT);
-    let cache_exists = cache_m3u8.exists() && cache_txt.exists();
+    let cache_exists = cache_m3u.exists() && cache_txt.exists();
 
     // 恢复缓存，让 HTTP 服务立刻可用
-    let (m3u8, txt) = read_cache();
+    let (m3u, txt) = read_cache();
 
     // 确定 last_run 初始值
     let last_run_init = if cache_exists {
-        get_file_mtime(&cache_m3u8.to_string_lossy())
+        get_file_mtime(&cache_m3u.to_string_lossy())
             .unwrap_or_else(|| "cached (unknown time)".to_string())
     } else {
         "Never".to_string()
@@ -190,7 +190,7 @@ async fn main() {
 
     let state = Arc::new(AppState {
         data: RwLock::new(SharedData {
-            m3u8,
+            m3u,
             txt,
             last_run: last_run_init,
         }),
@@ -202,7 +202,7 @@ async fn main() {
     if cache_exists {
         println!(
             "[main] cache files found ({} + {}), skipping startup speed-test — waiting for cron.",
-            cache_m3u8.display(),
+            cache_m3u.display(),
             cache_txt.display()
         );
     } else {
@@ -255,8 +255,8 @@ async fn main() {
 
     // ── HTTP 路由 ─────────────────────────────────────────────────
     let app = Router::new()
-        .route("/", get(server::handle_m3u8))
-        .route("/iptv", get(server::handle_m3u8))
+        .route("/", get(server::handle_m3u))
+        .route("/iptv", get(server::handle_m3u))
         .route("/txt", get(server::handle_txt))
         .route("/status", get(server::handle_status))
         .route("/retest", get(server::handle_force_retest))
