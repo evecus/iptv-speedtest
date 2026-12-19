@@ -24,8 +24,6 @@ jobs:
             artifact: iptv-linux-amd64
           - target: aarch64-unknown-linux-musl
             artifact: iptv-linux-arm64
-          - target: armv7-unknown-linux-musleabihf
-            artifact: iptv-linux-armv7
 
     steps:
       - name: Checkout
