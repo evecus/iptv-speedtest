@@ -27,6 +27,7 @@ chrono-tz = "0.9"
 cron = "0.12"
 anyhow = "1"
 futures-util = "0.3"
+poppy-h264 = "0.6"
 
 [profile.release]
 strip         = "symbols"  # 剥离调试符号表，不影响运行

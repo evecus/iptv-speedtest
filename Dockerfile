@@ -1,5 +1,5 @@
 # ── Stage 1: Builder ─────────────────────────────────────────────
-FROM rust:1.82-alpine AS builder
+FROM rust:1.85-alpine AS builder
 
 # musl-dev 提供 musl libc；rustls 不依赖 openssl，无需 openssl-dev
 RUN apk add --no-cache musl-dev
