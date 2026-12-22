@@ -28,15 +28,16 @@ pub fn build_and_write(
             .then(a2.cmp(&b2))
     });
 
-    // ── 每个频道去重并按速度从快到慢排序 ────────────────────────
+    // ── 每个频道去重并按综合评分从高到低排序 ────────────────────
     for entries in by_name.values_mut() {
         let mut seen = std::collections::HashSet::new();
         entries.retain(|e| seen.insert(e.url.clone()));
-        // 按速度降序，速度相同则按 index 升序
+        // 按总分降序，同分则按速度、再按 index 升序
         entries.sort_by(|a, b| {
-            b.speed
-                .partial_cmp(&a.speed)
+            b.score
+                .partial_cmp(&a.score)
                 .unwrap_or(std::cmp::Ordering::Equal)
+                .then(b.speed.partial_cmp(&a.speed).unwrap_or(std::cmp::Ordering::Equal))
                 .then(a.index.cmp(&b.index))
         });
     }

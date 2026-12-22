@@ -5,7 +5,8 @@ use crate::config::{API_URL, HSMD_ADDRESS_LIST_FILE, SPEED_LOW};
 use crate::output::build_and_write;
 use crate::speedtest::{fetch_channels_for_source, run_api_speed_tests, test_subscribe_hosts};
 use crate::subscribe::{download_subscribes, host_key, parse_subscribe_file};
-use crate::types::{Entry, SourceResult};
+use crate::score::total_score;
+use crate::types::{Entry, SourceResult, VideoInfo};
 use crate::AppState;
 use once_cell::sync::Lazy;
 use regex::Regex;
@@ -55,20 +56,29 @@ pub async fn run_task(
         println!("[task] selected {} API sources", top_sources.len());
 
         for (idx, src) in top_sources.iter_mut().enumerate() {
+            let score = total_score(src.speed, &src.video);
             println!(
-                "  [api] #{} {:.2}MB/s [{}] {} ({})",
+                "  [api] #{} {:.1}分 | {:.2}MB/s | {} {} | {} ({})",
                 idx + 1,
+                score,
                 src.speed,
-                crate::channel::speed_tier(src.speed),
+                src.video.res_string().unwrap_or_else(|| "?x?".into()),
+                src.video.dar_string().unwrap_or_else(|| "?:?".into()),
                 src.host,
                 src.match_type
             );
             fetch_channels_for_source(src).await;
             let entries = match src.match_type.as_str() {
                 "txiptv" | "zhgxtv" | "jsmpeg" => {
-                    build_entries(&src.channels, source_idx, src.speed, &std_map)
+                    build_entries(&src.channels, source_idx, src.speed, &src.video, &std_map)
                 }
-                "hsmdtv" => process_hsmdtv_channels(&src.host, source_idx, src.speed, &std_map),
+                "hsmdtv" => process_hsmdtv_channels(
+                    &src.host,
+                    source_idx,
+                    src.speed,
+                    &src.video,
+                    &std_map,
+                ),
                 _ => vec![],
             };
             all_entries.extend(entries);
@@ -93,17 +103,20 @@ pub async fn run_task(
         let mut added = 0usize;
         for ch in &channels {
             let hk = host_key(&ch.url);
-            let spd = match host_speeds.get(&hk) {
-                Some(&s) if s >= SPEED_LOW => s,
+            let (spd, video) = match host_speeds.get(&hk) {
+                Some(&(s, v)) if s >= SPEED_LOW => (s, v),
                 _ => continue,
             };
             let name = map_to_standard_name(&clean_channel_name(&ch.name), &std_map).to_string();
+            let score = total_score(spd, &video);
             all_entries.push(Entry {
-                content: build_m3u_entry(&name, &ch.url, spd),
+                content: build_m3u_entry(&name, &ch.url, score, &video),
                 name,
                 url: ch.url.clone(),
                 index: source_idx,
                 speed: spd,
+                video,
+                score,
             });
             added += 1;
         }
@@ -162,9 +175,10 @@ async fn fetch_api_data() -> Vec<serde_json::Map<String, Value>> {
 }
 
 fn select_top_sources(mut results: Vec<SourceResult>, top_n: usize) -> Vec<SourceResult> {
+    // 按综合评分（速度40+分辨率30+长宽比30）从高到低排序
     results.sort_by(|a, b| {
-        b.speed
-            .partial_cmp(&a.speed)
+        total_score(b.speed, &b.video)
+            .partial_cmp(&total_score(a.speed, &a.video))
             .unwrap_or(std::cmp::Ordering::Equal)
     });
     let mut selected_hosts = std::collections::HashSet::new();
@@ -191,8 +205,8 @@ fn select_top_sources(mut results: Vec<SourceResult>, top_n: usize) -> Vec<Sourc
         }
     }
     final_results.sort_by(|a, b| {
-        b.speed
-            .partial_cmp(&a.speed)
+        total_score(b.speed, &b.video)
+            .partial_cmp(&total_score(a.speed, &a.video))
             .unwrap_or(std::cmp::Ordering::Equal)
     });
     final_results
@@ -202,18 +216,22 @@ fn build_entries(
     channels: &[crate::types::Channel],
     idx: usize,
     speed: f64,
+    video: &VideoInfo,
     std_map: &std::collections::HashMap<String, String>,
 ) -> Vec<Entry> {
+    let score = total_score(speed, video);
     channels
         .iter()
         .map(|ch| {
             let name = map_to_standard_name(&clean_channel_name(&ch.name), std_map).to_string();
             Entry {
-                content: build_m3u_entry(&name, &ch.url, speed),
+                content: build_m3u_entry(&name, &ch.url, score, video),
                 name,
                 url: ch.url.clone(),
                 index: idx,
                 speed,
+                video: *video,
+                score,
             }
         })
         .collect()
@@ -226,6 +244,7 @@ fn process_hsmdtv_channels(
     host: &str,
     source_index: usize,
     speed: f64,
+    video: &VideoInfo,
     std_map: &std::collections::HashMap<String, String>,
 ) -> Vec<Entry> {
     let Ok(data) = std::fs::read_to_string(HSMD_ADDRESS_LIST_FILE) else {
@@ -253,12 +272,15 @@ fn process_hsmdtv_channels(
             continue;
         };
         let new_url = format!("http://{}{}", host, p.path());
+        let score = total_score(speed, video);
         entries.push(Entry {
-            content: build_m3u_entry(&name, &new_url, speed),
+            content: build_m3u_entry(&name, &new_url, score, video),
             name,
             url: new_url,
             index: source_index,
             speed,
+            video: *video,
+            score,
         });
     }
     entries

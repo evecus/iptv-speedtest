@@ -1,5 +1,5 @@
 use crate::config::*;
-use crate::types::{Channel, SourceResult};
+use crate::types::{Channel, SourceResult, VideoInfo};
 use reqwest::Client;
 use serde_json::Value;
 use std::io::Read;
@@ -8,6 +8,9 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::sync::Semaphore;
 use url::Url;
+
+/// 测速时最多保留多少字节用于探测分辨率/长宽比（SPS 通常在流开头）
+const PROBE_BYTES: usize = 256 * 1024;
 
 // ── HTTP 工具函数 ─────────────────────────────────────────────────
 
@@ -45,26 +48,32 @@ async fn get_ts_url(m3u8_url: &str, timeout: Duration) -> Option<String> {
     None
 }
 
-/// 下载 stream_url 最多 SPEED_TEST_SECS 秒并返回 MB/s
-async fn measure_speed(stream_url: &str, deadline: Instant) -> f64 {
+/// 下载 stream_url 最多 SPEED_TEST_SECS 秒，返回 (MB/s, 视频画面信息)。
+/// 下载过程中保留前 PROBE_BYTES 字节，用于解析分辨率与长宽比。
+async fn measure_speed(stream_url: &str, deadline: Instant) -> (f64, VideoInfo) {
     let remaining = deadline.saturating_duration_since(Instant::now());
     if remaining.is_zero() {
-        return -1.0;
+        return (-1.0, VideoInfo::default());
     }
     let start = Instant::now();
     let client = make_client(remaining.min(Duration::from_secs(10)));
     let resp = match client.get(stream_url).send().await {
         Ok(r) if r.status() < reqwest::StatusCode::BAD_REQUEST => r,
-        _ => return -1.0,
+        _ => return (-1.0, VideoInfo::default()),
     };
 
     let mut size: u64 = 0;
+    let mut probe_buf: Vec<u8> = Vec::with_capacity(PROBE_BYTES);
     let mut stream = resp.bytes_stream();
     use futures_util::StreamExt;
     loop {
         match tokio::time::timeout(Duration::from_millis(500), stream.next()).await {
             Ok(Some(Ok(chunk))) => {
                 size += chunk.len() as u64;
+                if probe_buf.len() < PROBE_BYTES {
+                    let take = (PROBE_BYTES - probe_buf.len()).min(chunk.len());
+                    probe_buf.extend_from_slice(&chunk[..take]);
+                }
             }
             _ => break,
         }
@@ -74,31 +83,41 @@ async fn measure_speed(stream_url: &str, deadline: Instant) -> f64 {
         }
     }
     let dur = start.elapsed().as_secs_f64().max(0.001);
-    size as f64 / 1024.0 / 1024.0 / dur
+    let speed = size as f64 / 1024.0 / 1024.0 / dur;
+    let video = if probe_buf.len() >= 4 {
+        crate::probe::probe_video(&probe_buf)
+    } else {
+        VideoInfo::default()
+    };
+    (speed, video)
 }
 
-/// 解析 m3u8 → 找到第一个分片 → 测速
-async fn test_stream_url(stream_url: &str, deadline: Instant) -> f64 {
+/// 解析 m3u8 → 找到第一个分片 → 测速 + 探测画面信息
+async fn test_stream_url(stream_url: &str, deadline: Instant) -> (f64, VideoInfo) {
     if Instant::now() > deadline {
-        return -1.0;
+        return (-1.0, VideoInfo::default());
     }
     let remaining = deadline.saturating_duration_since(Instant::now());
     let ts = get_ts_url(stream_url, remaining.min(Duration::from_secs(5))).await;
     let ts = match ts {
         Some(u) => u,
-        None => return -1.0,
+        None => return (-1.0, VideoInfo::default()),
     };
     if Instant::now() > deadline {
-        return -1.0;
+        return (-1.0, VideoInfo::default());
     }
     measure_speed(&ts, deadline).await
 }
 
 // ── 各类型测速 ────────────────────────────────────────────────────
 
-async fn test_txiptv(host: &str, deadline: Instant, fetch_ch: bool) -> (f64, Vec<Channel>) {
+async fn test_txiptv(
+    host: &str,
+    deadline: Instant,
+    fetch_ch: bool,
+) -> (f64, Vec<Channel>, VideoInfo) {
     if Instant::now() > deadline {
-        return (-1.0, vec![]);
+        return (-1.0, vec![], VideoInfo::default());
     }
     let remaining = deadline.saturating_duration_since(Instant::now());
     let url = format!("http://{}/iptv/live/1000.json?key=txiptv", host);
@@ -108,11 +127,11 @@ async fn test_txiptv(host: &str, deadline: Instant, fetch_ch: bool) -> (f64, Vec
         .await
     {
         Ok(r) if r.status() == 200 => r,
-        _ => return (-1.0, vec![]),
+        _ => return (-1.0, vec![], VideoInfo::default()),
     };
     let data: Value = match resp.json().await {
         Ok(v) => v,
-        Err(_) => return (-1.0, vec![]),
+        Err(_) => return (-1.0, vec![], VideoInfo::default()),
     };
 
     let mut channels = vec![];
@@ -143,23 +162,27 @@ async fn test_txiptv(host: &str, deadline: Instant, fetch_ch: bool) -> (f64, Vec
         }
     }
     if first_url.is_empty() {
-        return (-1.0, channels);
+        return (-1.0, channels, VideoInfo::default());
     }
-    let speed = test_stream_url(&first_url, deadline).await;
-    (speed, channels)
+    let (speed, video) = test_stream_url(&first_url, deadline).await;
+    (speed, channels, video)
 }
 
-async fn test_hsmdtv(host: &str, deadline: Instant) -> f64 {
+async fn test_hsmdtv(host: &str, deadline: Instant) -> (f64, VideoInfo) {
     if Instant::now() > deadline {
-        return -1.0;
+        return (-1.0, VideoInfo::default());
     }
     let url = format!("http://{}{}", host, HSMDTV_TEST_URI);
     test_stream_url(&url, deadline).await
 }
 
-async fn test_jsmpeg(host: &str, deadline: Instant, fetch_ch: bool) -> (f64, Vec<Channel>) {
+async fn test_jsmpeg(
+    host: &str,
+    deadline: Instant,
+    fetch_ch: bool,
+) -> (f64, Vec<Channel>, VideoInfo) {
     if Instant::now() > deadline {
-        return (-1.0, vec![]);
+        return (-1.0, vec![], VideoInfo::default());
     }
     let remaining = deadline.saturating_duration_since(Instant::now());
     let url = format!("http://{}/streamer/list", host);
@@ -169,11 +192,11 @@ async fn test_jsmpeg(host: &str, deadline: Instant, fetch_ch: bool) -> (f64, Vec
         .await
     {
         Ok(r) if r.status() == 200 => r,
-        _ => return (-1.0, vec![]),
+        _ => return (-1.0, vec![], VideoInfo::default()),
     };
     let list: Vec<Value> = match resp.json().await {
         Ok(v) => v,
-        Err(_) => return (-1.0, vec![]),
+        Err(_) => return (-1.0, vec![], VideoInfo::default()),
     };
 
     let mut channels = vec![];
@@ -196,15 +219,19 @@ async fn test_jsmpeg(host: &str, deadline: Instant, fetch_ch: bool) -> (f64, Vec
         }
     }
     if first_url.is_empty() {
-        return (-1.0, channels);
+        return (-1.0, channels, VideoInfo::default());
     }
-    let speed = test_stream_url(&first_url, deadline).await;
-    (speed, channels)
+    let (speed, video) = test_stream_url(&first_url, deadline).await;
+    (speed, channels, video)
 }
 
-async fn test_zhgxtv(host: &str, deadline: Instant, fetch_ch: bool) -> (f64, Vec<Channel>) {
+async fn test_zhgxtv(
+    host: &str,
+    deadline: Instant,
+    fetch_ch: bool,
+) -> (f64, Vec<Channel>, VideoInfo) {
     if Instant::now() > deadline {
-        return (-1.0, vec![]);
+        return (-1.0, vec![], VideoInfo::default());
     }
     let remaining = deadline.saturating_duration_since(Instant::now());
     let url = format!("http://{}{}", host, ZHGXTV_INTERFACE);
@@ -214,11 +241,11 @@ async fn test_zhgxtv(host: &str, deadline: Instant, fetch_ch: bool) -> (f64, Vec
         .await
     {
         Ok(r) if r.status() == 200 => r,
-        _ => return (-1.0, vec![]),
+        _ => return (-1.0, vec![], VideoInfo::default()),
     };
     let body = match resp.text().await {
         Ok(b) => b,
-        Err(_) => return (-1.0, vec![]),
+        Err(_) => return (-1.0, vec![], VideoInfo::default()),
     };
 
     let mut channels = vec![];
@@ -258,10 +285,10 @@ async fn test_zhgxtv(host: &str, deadline: Instant, fetch_ch: bool) -> (f64, Vec
         }
     }
     if first_url.is_empty() {
-        return (-1.0, channels);
+        return (-1.0, channels, VideoInfo::default());
     }
-    let speed = test_stream_url(&first_url, deadline).await;
-    (speed, channels)
+    let (speed, video) = test_stream_url(&first_url, deadline).await;
+    (speed, channels, video)
 }
 
 // ── 公开接口 ──────────────────────────────────────────────────────
@@ -271,17 +298,17 @@ pub async fn test_api_host_speed(
     host: &str,
     match_type: &str,
     fetch_channels: bool,
-) -> (f64, Vec<Channel>) {
+) -> (f64, Vec<Channel>, VideoInfo) {
     let deadline = Instant::now() + HOST_TIMEOUT;
     match match_type {
         "txiptv" => test_txiptv(host, deadline, fetch_channels).await,
         "hsmdtv" => {
-            let spd = test_hsmdtv(host, deadline).await;
-            (spd, vec![])
+            let (spd, vid) = test_hsmdtv(host, deadline).await;
+            (spd, vec![], vid)
         }
         "jsmpeg" => test_jsmpeg(host, deadline, fetch_channels).await,
         "zhgxtv" => test_zhgxtv(host, deadline, fetch_channels).await,
-        _ => (-1.0, vec![]),
+        _ => (-1.0, vec![], VideoInfo::default()),
     }
 }
 
@@ -289,7 +316,7 @@ pub async fn test_api_host_speed(
 pub async fn fetch_channels_for_source(src: &mut SourceResult) {
     match src.match_type.as_str() {
         "txiptv" | "jsmpeg" | "zhgxtv" => {
-            let (_, chs) = test_api_host_speed(&src.host, &src.match_type, true).await;
+            let (_, chs, _) = test_api_host_speed(&src.host, &src.match_type, true).await;
             src.channels = chs;
         }
         _ => {}
@@ -333,7 +360,7 @@ pub async fn run_api_speed_tests(
             if host.is_empty() {
                 return None;
             }
-            let (speed, _) = test_api_host_speed(&host, &mt, false).await;
+            let (speed, _, video) = test_api_host_speed(&host, &mt, false).await;
             let c = completed.fetch_add(1, Ordering::Relaxed) + 1;
             let v = if speed >= SPEED_LOW {
                 valid.fetch_add(1, Ordering::Relaxed) + 1
@@ -347,6 +374,7 @@ pub async fn run_api_speed_tests(
                     match_type: mt,
                     source,
                     speed,
+                    video,
                     channels: vec![],
                 })
             } else {
@@ -387,11 +415,11 @@ pub fn print_progress(completed: usize, total: usize, success: usize) {
     let _ = std::io::stdout().flush();
 }
 
-/// 为订阅源测速（每个主机测一个样本 URL）
+/// 为订阅源测速（每个主机测一个样本 URL），返回 host → (速度, 画面信息)
 pub async fn test_subscribe_hosts(
     channels: &[Channel],
     workers: usize,
-) -> std::collections::HashMap<String, f64> {
+) -> std::collections::HashMap<String, (f64, VideoInfo)> {
     use crate::subscribe::host_key;
     use std::collections::HashMap;
 
@@ -416,7 +444,7 @@ pub async fn test_subscribe_hosts(
         let valid = valid.clone();
         let handle = tokio::spawn(async move {
             let _permit = sem.acquire().await.unwrap();
-            let speed = test_one_subscribe_url(&url).await;
+            let (speed, video) = test_one_subscribe_url(&url).await;
             let c = completed.fetch_add(1, Ordering::Relaxed) + 1;
             let v = if speed >= SPEED_LOW {
                 valid.fetch_add(1, Ordering::Relaxed) + 1
@@ -424,22 +452,23 @@ pub async fn test_subscribe_hosts(
                 valid.load(Ordering::Relaxed)
             };
             print_progress(c, total, v);
-            (hk, speed)
+            (hk, speed, video)
         });
         handles.push(handle);
     }
 
-    let mut speeds = HashMap::new();
+    let mut results = HashMap::new();
     for h in handles {
-        if let Ok((hk, spd)) = h.await {
-            speeds.insert(hk, if spd < SPEED_LOW { -1.0 } else { spd });
+        if let Ok((hk, spd, video)) = h.await {
+            let spd = if spd < SPEED_LOW { -1.0 } else { spd };
+            results.insert(hk, (spd, video));
         }
     }
     println!();
-    speeds
+    results
 }
 
-async fn test_one_subscribe_url(raw_url: &str) -> f64 {
+async fn test_one_subscribe_url(raw_url: &str) -> (f64, VideoInfo) {
     let deadline = Instant::now() + HOST_TIMEOUT;
     let lower = raw_url.to_lowercase();
     if lower.contains(".m3u8") || lower.contains("/hls/") || lower.contains("/live/") {

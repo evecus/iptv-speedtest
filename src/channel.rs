@@ -1,4 +1,5 @@
 use crate::config::LOGO_BASE_URL;
+use crate::types::VideoInfo;
 use once_cell::sync::Lazy;
 use regex::Regex;
 use std::collections::HashMap;
@@ -38,13 +39,22 @@ pub fn build_logo_url(name: &str) -> String {
     format!("{}{}.png", LOGO_BASE_URL, encoded)
 }
 
-pub fn build_m3u_entry(name: &str, stream_url: &str, speed: f64) -> String {
-    let grp = full_group(name, speed);
+pub fn build_m3u_entry(name: &str, stream_url: &str, score: f64, video: &VideoInfo) -> String {
+    let grp = full_group(name, 0.0);
+    let mut extra = String::new();
+    if let Some(r) = video.res_string() {
+        extra.push_str(&format!(" tvg-resolution=\"{}\"", r));
+    }
+    if let Some(d) = video.dar_string() {
+        extra.push_str(&format!(" tvg-aspect=\"{}\"", d));
+    }
+    extra.push_str(&format!(" x-score=\"{:.1}\"", score));
     format!(
-        "#EXTINF:-1 tvg-name=\"{}\" tvg-logo=\"{}\" group-title=\"{}\",{}\n{}",
+        "#EXTINF:-1 tvg-name=\"{}\" tvg-logo=\"{}\" group-title=\"{}\"{},{}\n{}",
         name,
         build_logo_url(name),
         grp,
+        extra,
         name,
         stream_url
     )

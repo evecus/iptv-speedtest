@@ -1,6 +1,8 @@
 mod channel;
 mod config;
 mod output;
+mod probe;
+mod score;
 mod server;
 mod speedtest;
 mod subscribe;
